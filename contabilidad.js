@@ -2772,6 +2772,40 @@ function getSelectedPayrollHalf() {
   return el && el.value === "2" ? 2 : 1;
 }
 
+function payrollHalfValue(p) {
+  if (!p) return 1;
+  return p.half === 2 || p.half === "2" ? 2 : 1;
+}
+
+/** Mismo período, quincena y grupo que los selectores de Nómina. */
+function payrollMatchesNominaSelection(p, period, half, group, tandaId = "") {
+  if (!p || p.status === "cancelled") return false;
+  const per = String(period || "").slice(0, 7);
+  if (String(p.period || "").slice(0, 7) !== per) return false;
+  if (payrollHalfValue(p) !== (half === 2 || half === "2" ? 2 : 1)) return false;
+  const g = group || "lavega";
+  if (g === "lavega") {
+    return p.group === "lavega" || !p.group || String(p.note || "").toLowerCase().includes("vega");
+  }
+  if (p.group !== g) return false;
+  if (g === "monorriel") {
+    if (isLegacyMonorrielPayroll(p)) return false;
+    return normalizeMonorrielTandaId(p.tanda) === normalizeMonorrielTandaId(tandaId || getSelectedMonorrielTanda());
+  }
+  return true;
+}
+
+/** No usar selectedPayrollId si es de otro corte/mes. */
+function resolvePayrollForNominaTab(period, half, group, tanda, rows) {
+  const found = findPayrollByGroup(period, half, group, tanda);
+  if (found) return found;
+  if (selectedPayrollId) {
+    const cand = (contabilidadData.payrolls || []).find((x) => x && x.id === selectedPayrollId);
+    if (cand && payrollMatchesNominaSelection(cand, period, half, group, tanda)) return cand;
+  }
+  return (rows || []).find((r) => payrollMatchesNominaSelection(r, period, half, group, tanda)) || null;
+}
+
 function halfLabel(half) {
   // Corte de costos 15/30; depósito de nómina días 5 y 20
   return half === 2
@@ -4200,13 +4234,15 @@ function removePayrollLineAt(idx) {
 }
 
 function ensureOpenPayrollDraft() {
-  let p = contabilidadData.payrolls.find((x) => x.id === selectedPayrollId);
-  if (p) return p;
   const period = getSelectedMonth();
   const half = getSelectedPayrollHalf();
   const group = getSelectedPayrollGroup();
   const tanda = group === "monorriel" ? getSelectedMonorrielTanda() : "";
-  p = findPayrollByGroup(period, half, group, tanda);
+  let p = findPayrollByGroup(period, half, group, tanda);
+  if (!p && selectedPayrollId) {
+    const cand = contabilidadData.payrolls.find((x) => x && x.id === selectedPayrollId);
+    if (cand && payrollMatchesNominaSelection(cand, period, half, group, tanda)) p = cand;
+  }
   if (p) {
     selectedPayrollId = p.id;
     return p;
@@ -5764,8 +5800,10 @@ function renderNominaTab() {
           : `Generar / actualizar · ${meta.short}`;
   }
 
+  const monthKey = getSelectedMonth();
   const rows = (contabilidadData.payrolls || [])
     .filter((p) => {
+      if (String(p.period || "").slice(0, 7) !== monthKey) return false;
       if (group === "lavega") {
         return p.group === "lavega" || !p.group || String(p.note || "").toLowerCase().includes("vega");
       }
@@ -5929,10 +5967,7 @@ function renderNominaTab() {
   if (!detail) return;
   const period = getSelectedMonth();
   const half = getSelectedPayrollHalf();
-  let p =
-    contabilidadData.payrolls.find((x) => x.id === selectedPayrollId) ||
-    findPayrollByGroup(period, half, group, monoTanda) ||
-    rows[0];
+  let p = resolvePayrollForNominaTab(period, half, group, monoTanda, rows);
   if (!p) {
     detail.innerHTML = payrollIsOffice({ group })
       ? `<p class="muted">Genera la nómina de Oficina (01–15 o 16–fin) para cargar los ${getOfficeStaffForPayroll().length} empleado(s): nombre, cédula, cargo y sueldo. Quincena = sueldo/2, SFS fijo RD$ ${OFFICE_PAYROLL_SFS}, con rifa. Sin días, unif, volao, comida, feriado ni horas extras.</p>`
@@ -5947,6 +5982,15 @@ function renderNominaTab() {
     return;
   }
   selectedPayrollId = p.id;
+  if (halfSel && document.activeElement !== halfSel) {
+    halfSel.value = String(payrollHalfValue(p));
+  }
+  const monthEl = document.getElementById("nominaMonthFilter");
+  const contabMonthEl = document.getElementById("contabMonthFilter");
+  if (String(p.period || "").slice(0, 7) === period) {
+    if (monthEl && monthEl.value !== period) monthEl.value = period;
+    if (contabMonthEl && contabMonthEl.value !== period) contabMonthEl.value = period;
+  }
   if ((payrollIsBanco(p) || payrollIsEfectivo(p)) && !p.showFeriado) {
     const fam = reactionFamilyPayrolls(p.period, p.half);
     if (fam.reaction && fam.reaction.showFeriado) {
@@ -5992,9 +6036,6 @@ function renderNominaTab() {
   }
   const recomputeLines = payrollShouldRecomputeLinesOnRender(p);
   if (recomputeLines) pullSharedPayrollTypedAmounts(p);
-  if (halfSel && !document.activeElement?.id?.includes("contabPayrollHalf")) {
-    // keep user selection unless opening a different payroll
-  }
   // Oficina: reglas propias + nombre corto (1 nombre + 1 apellido)
   if (recomputeLines && payrollIsOffice(p)) {
     p.showFeriado = false;
@@ -6340,7 +6381,7 @@ function renderNominaTab() {
             : ""
       } Feriado ${p.showFeriado ? "ON" : "OFF"}. Impresión centrada (${paperLabel}) sin cédula ni RD$.`;
   detail.innerHTML = `
-    <h2>NOMINA REACTION · ${escapeHtml(openTitle)} · ${escapeHtml(halfLabel(p.half || 1).toUpperCase())} · ${escapeHtml(
+    <h2>NOMINA REACTION · ${escapeHtml(openTitle)} · ${escapeHtml(halfLabel(payrollHalfValue(p)).toUpperCase())} · ${escapeHtml(
       monthLabel(p.period).toUpperCase()
     )}</h2>
     <p class="muted tight">${helpLine}</p>
@@ -6581,6 +6622,8 @@ function bindContabilidadUi() {
     const n = document.getElementById("nominaMonthFilter");
     const cEl = document.getElementById("contabMonthFilter");
     if (n && cEl) cEl.value = n.value;
+    selectedPayrollId = "";
+    renderNominaTab._forceDetailRebuild = true;
     renderNominaModule();
   });
   document.getElementById("btnCfeSave")?.addEventListener("click", saveExpenseFromForm);
@@ -6628,6 +6671,7 @@ function bindContabilidadUi() {
     const tanda = group === "monorriel" ? getSelectedMonorrielTanda() : "";
     const found = findPayrollByGroup(period, half, group, tanda);
     selectedPayrollId = found ? found.id : "";
+    renderNominaTab._forceDetailRebuild = true;
     renderNominaTab();
   });
   document.getElementById("contabPayrollMonoTanda")?.addEventListener("change", () => {
@@ -6646,7 +6690,8 @@ function bindContabilidadUi() {
     const group = getSelectedPayrollGroup();
     const tanda = group === "monorriel" ? getSelectedMonorrielTanda() : "";
     const found = findPayrollByGroup(period, half, group, tanda);
-    selectedPayrollId = found ? found.id : selectedPayrollId;
+    selectedPayrollId = found ? found.id : "";
+    renderNominaTab._forceDetailRebuild = true;
     renderNominaTab();
   });
   document.getElementById("contabPayrollPaper")?.addEventListener("change", () => {
