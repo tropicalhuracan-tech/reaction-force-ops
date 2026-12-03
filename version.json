@@ -1,7 +1,7 @@
 {
-  "build": 270,
-  "label": "v270",
-  "badgeNote": "Entrar en celular",
+  "build": 273,
+  "label": "v273",
+  "badgeNote": "Nómina: corte 16-30 + nombres del 01-15",
   "minBuild": 240,
-  "note": "v270: botón Entrar en celular"
+  "note": "v273: quincena 16-30 correcta, nombres desde Vargas y copia del corte 01-15"
 }
