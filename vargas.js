@@ -2561,11 +2561,31 @@ function applyVargasRowsToPayroll(payroll, rows, label, opts = {}) {
     nextLines.push(line);
   });
 
-  const removed = prune ? Math.max(0, (payroll.lines || []).length - nextLines.length) : 0;
-  let ordered = nextLines;
+  // Filas manuales (trato especial / M) que no salen del reporte Vargas: no podar al sincronizar.
+  const manualKeep = [];
+  if (prune) {
+    (payroll.lines || []).forEach((l) => {
+      if (!l) return;
+      const isManual =
+        typeof isManualPayrollLine === "function"
+          ? isManualPayrollLine(l)
+          : !!(l.manualEntry || l.manual);
+      if (!isManual) return;
+      const nk = vargasNameKey(l.fullName);
+      if (!nk || usedKeys.has(nk)) return;
+      usedKeys.add(nk);
+      manualKeep.push(l);
+      changed = true;
+    });
+  }
+  const mergedNext = manualKeep.length ? [...nextLines, ...manualKeep] : nextLines;
+  const removed = prune
+    ? Math.max(0, (payroll.lines || []).length - mergedNext.length)
+    : 0;
+  let ordered = mergedNext;
   if (!prune) {
     const byKey = new Map((payroll.lines || []).map((l) => [vargasNameKey(l.fullName), l]));
-    nextLines.forEach((l) => byKey.set(vargasNameKey(l.fullName), l));
+    mergedNext.forEach((l) => byKey.set(vargasNameKey(l.fullName), l));
     ordered = [...byKey.values()];
   }
   if (payroll.group === "lavega") ordered = sortVargasLinesByName(ordered);

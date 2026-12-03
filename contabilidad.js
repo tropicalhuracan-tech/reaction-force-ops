@@ -3437,7 +3437,8 @@ function readPayrollLinesFromDom(payrollId) {
   const p = contabilidadData.payrolls.find((x) => x.id === payrollId);
   if (!p) return null;
   const lines = rows.map((tr, idx) => {
-    const prev = (p.lines || [])[Number(tr.dataset.lineIdx)] || (p.lines || [])[idx] || {};
+    // Índice en orden de la tabla (no data-line-idx: puede quedar viejo tras borrar/sincronizar).
+    const prev = (p.lines || [])[idx] || (p.lines || [])[Number(tr.dataset.lineIdx)] || {};
     const g = (name) => {
       const el = tr.querySelector(`[data-f="${name}"]`);
       return el ? el.value : "";
@@ -4200,10 +4201,22 @@ function emptyPayrollLine(overrides = {}) {
   });
 }
 
-function removePayrollLineAt(idx) {
+function payrollRowDomIndex(tr) {
+  const root = document.getElementById("contabPayrollDetail");
+  if (!root || !tr) return -1;
+  const rows = [...root.querySelectorAll("tbody tr[data-line-idx]")];
+  const i = rows.indexOf(tr);
+  return i >= 0 ? i : -1;
+}
+
+function removePayrollLineAt(idx, rowEl) {
   const p = ensureOpenPayrollDraft();
   if (!p) return;
-  const i = Number(idx);
+  let i = Number(idx);
+  if (rowEl) {
+    const domIdx = payrollRowDomIndex(rowEl);
+    if (domIdx >= 0) i = domIdx;
+  }
   const opts = payrollComputeOpts(p);
   const domLines = readPayrollLinesFromDom(p.id);
   const lineCount = domLines ? domLines.length : (p.lines || []).length;
@@ -5456,10 +5469,13 @@ function updatePayrollReadonlyDom(p) {
   const root = document.getElementById("contabPayrollDetail");
   if (!root || !p) return;
   const lines = p.lines || [];
-  root.querySelectorAll("tr[data-line-idx]").forEach((tr) => {
-    const idx = Number(tr.dataset.lineIdx);
+  const bodyRows = [...root.querySelectorAll("tbody tr[data-line-idx]")];
+  bodyRows.forEach((tr, idx) => {
     const l = lines[idx];
     if (!l) return;
+    tr.dataset.lineIdx = String(idx);
+    const delBtn = tr.querySelector(".btn-row-del");
+    if (delBtn) delBtn.setAttribute("data-idx", String(idx));
     tr.classList.toggle("nomina-row-empty", !payrollLineHasEmployeeName(l));
     tr.classList.toggle("nomina-row-reviewed", !!(payrollLineHasEmployeeName(l) && l.reviewed));
     ["salaryQuincena", "sfs", "totalDescuentos", "totalCobrar", "salarioDepositar", "redondeo"].forEach((key) => {
@@ -5706,7 +5722,7 @@ function repartirNominaGeneralAction() {
 function applyPayrollLiveUpdate(ev) {
   const field = ev && ev.target && ev.target.dataset ? ev.target.dataset.f : "";
   const tr = ev && ev.target && ev.target.closest ? ev.target.closest("tr[data-line-idx]") : null;
-  const idx = tr ? Number(tr.dataset.lineIdx) : -1;
+  const idx = tr ? payrollRowDomIndex(tr) : -1;
   const p = ensureOpenPayrollDraft();
   if (!p) return;
   const lines = readPayrollLinesFromDom(p.id);
@@ -5826,7 +5842,7 @@ function bindPayrollLiveTotals() {
     if (!btn) return;
     ev.preventDefault();
     ev.stopPropagation();
-    removePayrollLineAt(btn.getAttribute("data-idx"));
+    removePayrollLineAt(btn.getAttribute("data-idx"), btn.closest("tr[data-line-idx]"));
   });
 }
 
@@ -6140,9 +6156,11 @@ function renderNominaTab() {
       }
     }
   }
+  const payrollEditActive = typeof isPayrollBeingEdited === "function" && isPayrollBeingEdited();
   if (
     p &&
     p.group === "reaction" &&
+    !payrollEditActive &&
     !renderNominaTab._vargasAutoSync &&
     window.RFSVargas &&
     typeof window.RFSVargas.maybeSyncVargasGeneralToOpenPayroll === "function"
@@ -6625,13 +6643,6 @@ function renderNominaTab() {
       <button type="button" class="btn secondary" id="btnContabSharePayroll2" style="width:auto">Compartir PDF</button>
       <button type="button" class="btn secondary" id="btnContabMailPayroll2" style="width:auto">Correo / Gmail</button>
     </div>`;
-  document.querySelectorAll(".btn-row-del").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      removePayrollLineAt(btn.dataset.idx);
-    });
-  });
   document.getElementById("btnRepartirBE")?.addEventListener("click", () => repartirNominaGeneralAction());
   document.getElementById("btnSeedPriorHalf")?.addEventListener("click", () => seedPayrollFromPreviousHalfAction(true));
   document.getElementById("btnMonoLlenarDatos")?.addEventListener("click", () => {

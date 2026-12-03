@@ -1,7 +1,7 @@
 {
-  "build": 273,
-  "label": "v273",
-  "badgeNote": "Nómina: corte 16-30 + nombres del 01-15",
-  "minBuild": 240,
-  "note": "v273: quincena 16-30 correcta, nombres desde Vargas y copia del corte 01-15"
+  "build": 274,
+  "label": "v274",
+  "publishedAt": "2025-12-03T20:30:00.000Z",
+  "minBuild": 270,
+  "note": "v274: nómina general — borrar fila manual y sincronía índices DOM/Vargas"
 }
