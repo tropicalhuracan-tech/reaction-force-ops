@@ -14653,7 +14653,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (window.caches) {
       caches.keys().then((keys) => {
         keys
-          .filter((k) => k.startsWith("rfs-ops-") && k !== "rfs-ops-v261")
+          .filter((k) => k.startsWith("rfs-ops-") && k !== "rfs-ops-v273")
           .forEach((k) => caches.delete(k));
       }).catch(() => {});
     }
