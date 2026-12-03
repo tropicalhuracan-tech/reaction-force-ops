@@ -2681,6 +2681,46 @@ function routeVargasLaVegaEmployees(report, opts = {}) {
   };
 }
 
+function reactionPayrollNamedCount(payroll) {
+  if (!payroll || !Array.isArray(payroll.lines)) return 0;
+  return payroll.lines.filter((l) => String((l && l.fullName) || "").trim()).length;
+}
+
+/**
+ * Si la nómina Reaction General del corte está vacía (o muy incompleta),
+ * la llena desde el reporte Vargas del mismo mes/quincena (p. ej. nov 16–30).
+ */
+function maybeSyncVargasGeneralToOpenPayroll(period, half, payroll) {
+  if (!payroll || String(payroll.group || "") !== "reaction") return payroll;
+  if (typeof canSyncVargasReportData === "function" && !canSyncVargasReportData()) return payroll;
+  const per = String(period || payroll.period || "").slice(0, 7);
+  const h = half === 2 || half === "2" ? 2 : 1;
+  const ph = payroll.half === 2 || payroll.half === "2" ? 2 : 1;
+  if (String(payroll.period || "").slice(0, 7) !== per || ph !== h) return payroll;
+  const report = findVargasReport(per, h);
+  if (!report) return payroll;
+  const expected = collectVargasPayrollRows(report, "all").filter((r) => !vargasRowIsLaVega(r)).length;
+  if (!expected) return payroll;
+  const named = reactionPayrollNamedCount(payroll);
+  if (named >= expected && named > 0) return payroll;
+  const synced = syncVargasGeneralPayroll({ report, period: per, half: h, quiet: true });
+  if (!synced || synced.reason) return payroll;
+  const fresh =
+    (synced.payroll && synced.payroll.id
+      ? (typeof findPayrollByGroup === "function"
+          ? findPayrollByGroup(per, h, "reaction", "")
+          : null) || synced.payroll
+      : null) || synced.payroll;
+  if (fresh && typeof toast === "function") {
+    const n = reactionPayrollNamedCount(fresh);
+    if (n > named) {
+      const halfTxt = h === 2 ? "16–30" : "01–15";
+      toast(`Nómina general: ${n} empleado(s) desde Vargas · ${per} · corte ${halfTxt}.`);
+    }
+  }
+  return fresh || payroll;
+}
+
 /** 1) Nómina Reaction General: SOLO empleados del reporte Vargas que no dicen -LA VEGA. */
 function syncVargasGeneralPayroll(opts = {}) {
   const report = opts.report || getActiveVargasReport();
@@ -3605,6 +3645,8 @@ window.RFSVargas = {
   getActiveVargasReport,
   feedVargasPayrollFromReport,
   syncVargasGeneralPayroll,
+  maybeSyncVargasGeneralToOpenPayroll,
+  findVargasReport,
   sendVargasPayrollToBuckets,
   reorganizeVargasToPayroll,
   renderVargasModule,

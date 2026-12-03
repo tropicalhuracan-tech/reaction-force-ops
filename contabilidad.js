@@ -5840,7 +5840,7 @@ function renderNominaTab() {
         : group === "monorriel"
           ? `Hay ${nStaff} persona(s) en el Excel. Pulsa «Generar las 4 tandas» o «Generar / actualizar».${legacyHint}`
           : group === "reaction"
-            ? "Ábrela desde Ramón Vargas → «1. Nómina general» (solo empleados del reporte)."
+            ? "Ábrela desde Ramón Vargas → «Enviar a nómina general», o elige el corte 16–30 arriba: si el reporte existe, los nombres se cargan solos."
             : `Pulsa «Generar / actualizar»${
                 group === "general" ? " para crear la plantilla" : ` (${nStaff} persona(s) disponibles)`
               }.`
@@ -5990,6 +5990,31 @@ function renderNominaTab() {
   if (String(p.period || "").slice(0, 7) === period) {
     if (monthEl && monthEl.value !== period) monthEl.value = period;
     if (contabMonthEl && contabMonthEl.value !== period) contabMonthEl.value = period;
+  }
+  if (
+    p &&
+    p.group === "reaction" &&
+    !renderNominaTab._vargasAutoSync &&
+    window.RFSVargas &&
+    typeof window.RFSVargas.maybeSyncVargasGeneralToOpenPayroll === "function"
+  ) {
+    renderNominaTab._vargasAutoSync = true;
+    try {
+      const synced = window.RFSVargas.maybeSyncVargasGeneralToOpenPayroll(period, half, p);
+      if (synced && synced.id && synced.id !== p.id) {
+        selectedPayrollId = synced.id;
+        p = contabilidadData.payrolls.find((x) => x && x.id === synced.id) || synced;
+        renderNominaTab._forceDetailRebuild = true;
+      } else if (synced && synced !== p) {
+        p = contabilidadData.payrolls.find((x) => x && x.id === synced.id) || synced;
+        selectedPayrollId = p.id;
+        const namedAfter = (p.lines || []).filter((l) => String(l.fullName || "").trim()).length;
+        if (namedAfter > 0) renderNominaTab._forceDetailRebuild = true;
+      }
+    } catch (_) {
+    } finally {
+      renderNominaTab._vargasAutoSync = false;
+    }
   }
   if ((payrollIsBanco(p) || payrollIsEfectivo(p)) && !p.showFeriado) {
     const fam = reactionFamilyPayrolls(p.period, p.half);
