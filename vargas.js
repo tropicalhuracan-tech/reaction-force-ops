@@ -2697,11 +2697,25 @@ function maybeSyncVargasGeneralToOpenPayroll(period, half, payroll) {
   const h = half === 2 || half === "2" ? 2 : 1;
   const ph = payroll.half === 2 || payroll.half === "2" ? 2 : 1;
   if (String(payroll.period || "").slice(0, 7) !== per || ph !== h) return payroll;
-  const report = findVargasReport(per, h);
+  let report = findVargasReport(per, h);
+  if (!report && h === 2 && typeof createVargasQuincena === "function") {
+    const prevRep = findVargasReport(per, 1);
+    if (prevRep) {
+      const created = createVargasQuincena(per, 2, prevRep);
+      if (created && created.ok) report = findVargasReport(per, 2) || created.report;
+    }
+  }
   if (!report) return payroll;
   const expected = collectVargasPayrollRows(report, "all").filter((r) => !vargasRowIsLaVega(r)).length;
   if (!expected) return payroll;
-  const named = reactionPayrollNamedCount(payroll);
+  let named = reactionPayrollNamedCount(payroll);
+  if (named === 0 && h === 2 && typeof seedPayrollFromPreviousHalf === "function") {
+    const seeded = seedPayrollFromPreviousHalf(payroll, { push: true, keepMoney: true });
+    if (seeded.changed && typeof findPayrollByGroup === "function") {
+      payroll = findPayrollByGroup(per, h, "reaction", "") || payroll;
+      named = reactionPayrollNamedCount(payroll);
+    }
+  }
   if (named >= expected && named > 0) return payroll;
   const synced = syncVargasGeneralPayroll({ report, period: per, half: h, quiet: true });
   if (!synced || synced.reason) return payroll;

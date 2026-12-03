@@ -4634,6 +4634,130 @@ function payrollRequestTableRebuild() {
   renderNominaTab._forceDetailRebuild = true;
 }
 
+function payrollLineNameKey(name) {
+  if (typeof vargasNameKey === "function") return vargasNameKey(name);
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+/** Copia fila del corte 01–15: identidad y B/E; días/volaos en blanco. */
+function clonePayrollLineFromPriorHalf(src, payroll, keepMoney = true) {
+  if (!src) return emptyPayrollLine();
+  const formulaOpts = payrollComputeOpts(payroll);
+  const g = String(payroll.group || "");
+  const defaultPos =
+    g === "reaction"
+      ? "Reaction General"
+      : g === "banco"
+        ? "Reaction Banco"
+        : g === "efectivo"
+          ? "Reaction Efectivo"
+          : g === "lavega"
+            ? "La Vega Autopista"
+            : "";
+  const line = normalizePayrollLine(
+    {
+      employeeId: src.employeeId || "",
+      fullName: String(src.fullName || "").trim(),
+      position: src.position || defaultPos,
+      cedula: String(src.cedula || "").trim(),
+      payBucket: g === "reaction" ? normalizePayrollPayBucket(src.payBucket) : src.payBucket,
+      salaryMonthly: Number(src.salaryMonthly) > 0 ? src.salaryMonthly : LVA_PAYROLL_DEFAULT_MONTHLY,
+      daysWorked: "",
+      volaos: 0,
+      horasExtras: 0,
+      horasExtrasManual: false,
+      vargasExtraHours: 0,
+      vargasExtraPay: 0,
+      daysFromVargas: false,
+      fromVargasReport: false,
+      adelantos: keepMoney ? Math.max(0, Number(src.adelantos) || 0) : 0,
+      prestamos: keepMoney ? Math.max(0, Number(src.prestamos) || 0) : 0,
+      incentivos: keepMoney ? Math.max(0, Number(src.incentivos) || 0) : 0,
+      almuerzo: keepMoney ? Math.max(0, Number(src.almuerzo) || 0) : 0,
+      feriado: 0,
+      feriadoManual: false,
+      reviewed: false,
+    },
+    formulaOpts
+  );
+  return computePayrollLineTotals(line, formulaOpts);
+}
+
+/** Corte 16–30: empleados del 01–15 del mismo mes/grupo (días en blanco). */
+function seedPayrollFromPreviousHalf(payroll, opts = {}) {
+  if (!payroll) return { changed: false, count: 0, reason: "no-payroll" };
+  if (payrollHalfValue(payroll) !== 2) return { changed: false, count: 0, reason: "not-half-2" };
+  const period = String(payroll.period || "").slice(0, 7);
+  const group = payroll.group || "general";
+  const tanda = group === "monorriel" ? payroll.tanda : "";
+  const source = findPayrollByGroup(period, 1, group, tanda);
+  if (!source) return { changed: false, count: 0, reason: "no-source" };
+  const srcLines = (source.lines || []).filter((l) => String((l && l.fullName) || "").trim());
+  if (!srcLines.length) return { changed: false, count: 0, reason: "empty-source" };
+  const namedNow = (payroll.lines || []).filter((l) => String((l && l.fullName) || "").trim()).length;
+  if (namedNow >= srcLines.length && namedNow > 0 && !opts.force) {
+    return { changed: false, count: namedNow, reason: "already-filled" };
+  }
+  const keepMoney = opts.keepMoney !== false;
+  payroll.lines = srcLines.map((src) => clonePayrollLineFromPriorHalf(src, payroll, keepMoney));
+  payroll.half = 2;
+  if (!payroll.payDate || String(payroll.payDate).endsWith("-20")) {
+    payroll.payDate = payrollPayDateFor(period, 2);
+  }
+  payroll.note = String(payroll.note || "");
+  if (!/01.?15|corte anterior/i.test(payroll.note)) {
+    payroll.note = `${payroll.note} · Nombres del corte 01–15`.replace(/^\s·\s*/, "").trim();
+  }
+  payroll.updatedAt = new Date().toISOString();
+  if (typeof snapshotPayrollBackup === "function") snapshotPayrollBackup(payroll, "seed_prior_half");
+  saveContabilidadData(opts.push !== false);
+  return { changed: true, count: payroll.lines.length, sourceHalf: 1 };
+}
+
+function seedPayrollFromPreviousHalfAction(force = false) {
+  if (!canAccessContabilidad()) {
+    toast("No tienes acceso a Contabilidad.");
+    return;
+  }
+  const p = ensureOpenPayrollDraft();
+  if (!p) {
+    toast("Genera o abre la nómina del corte 16–30 primero.");
+    return;
+  }
+  if (payrollHalfValue(p) !== 2) {
+    toast("Solo aplica al corte 16–30.");
+    return;
+  }
+  const src = findPayrollByGroup(p.period, 1, p.group, p.group === "monorriel" ? p.tanda : "");
+  const nSrc = (src && src.lines ? src.lines : []).filter((l) => String(l.fullName || "").trim()).length;
+  if (!nSrc) {
+    toast("No hay nómina del 01–15 de este mes con nombres.");
+    return;
+  }
+  if (
+    !force &&
+    !confirm(
+      `¿Traer los nombres del corte 01–15 a esta nómina?\n\n` +
+        `${nSrc} empleado(s) · mismo mes (${monthLabel(p.period)})\n` +
+        `Se copian nombre, cédula y B/E. Los días quedan en blanco para Ramón Vargas.\n` +
+        `Después usa «Enviar a nómina general» para los días de esta quincena.`
+    )
+  ) {
+    return;
+  }
+  const r = seedPayrollFromPreviousHalf(p, { force: true, push: true, keepMoney: true });
+  if (!r.changed) {
+    toast("No hubo cambios.");
+    return;
+  }
+  toast(`Listo: ${r.count} nombre(s) del corte 01–15 (días en blanco).`);
+  payrollRequestTableRebuild();
+  renderNominaTab();
+}
+
 function reactionFamilyPayrolls(period, half) {
   const per = String(period || "").slice(0, 7);
   const h = half === 2 || half === "2" ? 2 : 1;
@@ -5993,6 +6117,31 @@ function renderNominaTab() {
   }
   if (
     p &&
+    payrollHalfValue(p) === 2 &&
+  !renderNominaTab._seedPriorHalf &&
+  reactionPayrollNamedCount(p) === 0
+  ) {
+    const srcHalf1 = findPayrollByGroup(period, 1, p.group, p.group === "monorriel" ? p.tanda : "");
+    const srcNamed = (srcHalf1 && srcHalf1.lines ? srcHalf1.lines : []).filter((l) =>
+      String(l.fullName || "").trim()
+    ).length;
+    if (srcNamed > 0) {
+      renderNominaTab._seedPriorHalf = true;
+      try {
+        const seeded = seedPayrollFromPreviousHalf(p, { push: true, keepMoney: true });
+        if (seeded.changed) {
+          p = contabilidadData.payrolls.find((x) => x && x.id === p.id) || p;
+          selectedPayrollId = p.id;
+          renderNominaTab._forceDetailRebuild = true;
+          toast(`Nómina 16–30: ${seeded.count} nombre(s) copiados del corte 01–15 (días en blanco).`);
+        }
+      } finally {
+        renderNominaTab._seedPriorHalf = false;
+      }
+    }
+  }
+  if (
+    p &&
     p.group === "reaction" &&
     !renderNominaTab._vargasAutoSync &&
     window.RFSVargas &&
@@ -6423,6 +6572,11 @@ function renderNominaTab() {
           : ""
       }
       ${
+        payrollHalfValue(p) === 2 && (p.group === "reaction" || p.group === "banco" || p.group === "efectivo")
+          ? `<button type="button" class="btn secondary btn-sm" id="btnSeedPriorHalf" style="width:auto" title="Copia nombres del corte 01–15 del mismo mes">Traer nombres del 01–15</button>`
+          : ""
+      }
+      ${
         p.group === "monorriel"
           ? `<button type="button" class="btn btn-sm" id="btnMonoLlenarDatos" style="width:auto;background:#ff7a00;color:#1a1000;font-weight:800;border:0;border-radius:10px;padding:10px 14px" title="Trae puesto, días, volaos de la marca 2 y horas extras. No toca los préstamos.">Enviar a nómina</button>`
           : ""
@@ -6479,6 +6633,7 @@ function renderNominaTab() {
     });
   });
   document.getElementById("btnRepartirBE")?.addEventListener("click", () => repartirNominaGeneralAction());
+  document.getElementById("btnSeedPriorHalf")?.addEventListener("click", () => seedPayrollFromPreviousHalfAction(true));
   document.getElementById("btnMonoLlenarDatos")?.addEventListener("click", () => {
     if (typeof llenarMonorrielNominaDesdeReporte === "function") llenarMonorrielNominaDesdeReporte(p);
   });
