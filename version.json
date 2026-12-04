@@ -1,7 +1,7 @@
 {
-  "build": 274,
-  "label": "v274",
-  "publishedAt": "2025-12-03T20:30:00.000Z",
+  "build": 275,
+  "label": "v275",
+  "publishedAt": "2025-12-03T21:05:00.000Z",
   "minBuild": 270,
-  "note": "v274: nómina general — borrar fila manual y sincronía índices DOM/Vargas"
+  "note": "v275: Monorriel nómina — borrar fila correcta, no repone empleado quitado"
 }

@@ -314,6 +314,53 @@ function payrollMergeOfficeExclusions(target, source) {
   ];
 }
 
+function payrollMonorrielExcluded(p) {
+  return {
+    ids: new Set((p.excludedMonorrielEmployeeIds || []).map((x) => String(x || "").trim()).filter(Boolean)),
+    names: new Set((p.excludedMonorrielNameKeys || []).map((x) => String(x || "").trim()).filter(Boolean)),
+  };
+}
+
+function payrollRegisterMonorrielLineRemoval(p, line) {
+  if (!payrollIsMonorriel(p) || !line) return;
+  const id = String(line.employeeId || "").trim();
+  if (id) {
+    p.excludedMonorrielEmployeeIds = [...new Set([...(p.excludedMonorrielEmployeeIds || []), id])];
+  }
+  const nk =
+    typeof monoPayrollNameKey === "function"
+      ? monoPayrollNameKey(line.fullName)
+      : payrollOfficeNameKey(line.fullName);
+  if (nk) {
+    p.excludedMonorrielNameKeys = [...new Set([...(p.excludedMonorrielNameKeys || []), nk])];
+  }
+}
+
+function payrollIsMonorrielLineExcluded(p, line) {
+  if (!payrollIsMonorriel(p) || !line) return false;
+  const ex = payrollMonorrielExcluded(p);
+  const id = String(line.employeeId || "").trim();
+  if (id && ex.ids.has(id)) return true;
+  const nk =
+    typeof monoPayrollNameKey === "function"
+      ? monoPayrollNameKey(line.fullName)
+      : payrollOfficeNameKey(line.fullName);
+  return !!(nk && ex.names.has(nk));
+}
+
+function payrollMergeMonorrielExclusions(target, source) {
+  if (!target || !source) return;
+  target.excludedMonorrielEmployeeIds = [
+    ...new Set([
+      ...(target.excludedMonorrielEmployeeIds || []),
+      ...(source.excludedMonorrielEmployeeIds || []),
+    ]),
+  ];
+  target.excludedMonorrielNameKeys = [
+    ...new Set([...(target.excludedMonorrielNameKeys || []), ...(source.excludedMonorrielNameKeys || [])]),
+  ];
+}
+
 /** Solo rellena nombre si hay employeeId y el campo quedó vacío (no reinserta quitados). */
 function backfillOfficePayrollFromRoster(p) {
   if (!payrollIsOffice(p)) return false;
@@ -760,6 +807,12 @@ function normalizePayroll(p = {}) {
       : [],
     excludedOfficeNameKeys: Array.isArray(p.excludedOfficeNameKeys)
       ? [...new Set(p.excludedOfficeNameKeys.map((x) => String(x || "").trim()).filter(Boolean))]
+      : [],
+    excludedMonorrielEmployeeIds: Array.isArray(p.excludedMonorrielEmployeeIds)
+      ? [...new Set(p.excludedMonorrielEmployeeIds.map((x) => String(x || "").trim()).filter(Boolean))]
+      : [],
+    excludedMonorrielNameKeys: Array.isArray(p.excludedMonorrielNameKeys)
+      ? [...new Set(p.excludedMonorrielNameKeys.map((x) => String(x || "").trim()).filter(Boolean))]
       : [],
     lines: Array.isArray(p.lines) ? p.lines.map((l) => normalizePayrollLine(l, formulaOpts)) : [],
     note: String(p.note || "").trim(),
@@ -1361,6 +1414,10 @@ function applyRemoteContabilidadData(remote) {
           payrollMergeOfficeExclusions(mergedLock, locked);
           payrollMergeOfficeExclusions(mergedLock, other);
         }
+        if (mergedLock.group === "monorriel") {
+          payrollMergeMonorrielExclusions(mergedLock, locked);
+          payrollMergeMonorrielExclusions(mergedLock, other);
+        }
         map.set(row.id, mergedLock);
         return;
       }
@@ -1394,6 +1451,10 @@ function applyRemoteContabilidadData(remote) {
       if (merged.group === "oficina") {
         payrollMergeOfficeExclusions(merged, winner);
         payrollMergeOfficeExclusions(merged, other);
+      }
+      if (merged.group === "monorriel") {
+        payrollMergeMonorrielExclusions(merged, winner);
+        payrollMergeMonorrielExclusions(merged, other);
       }
       map.set(row.id, merged);
     }
@@ -3004,6 +3065,14 @@ function feedMonorrielPayrollDaysFromReports(opts = {}) {
           const daysCount = Math.max(0, Number(row.daysCount) || 0);
           if (!daysCount) return;
           const displayName = lockMonoPayrollDisplayName(row.name);
+          if (
+            payrollIsMonorrielLineExcluded(payroll, {
+              fullName: displayName,
+              employeeId: row.employeeId,
+            })
+          ) {
+            return;
+          }
           const nameKey = monoPayrollNameKey(displayName);
           const rosterHit = findMonorrielRosterEntry(row.name, row.employeeId);
           let line =
@@ -3433,7 +3502,7 @@ function moneyCell(n) {
 function readPayrollLinesFromDom(payrollId) {
   const root = document.getElementById("contabPayrollDetail");
   if (!root) return null;
-  const rows = [...root.querySelectorAll("tr[data-line-idx]")];
+  const rows = [...root.querySelectorAll("tbody tr[data-line-idx]")];
   const p = contabilidadData.payrolls.find((x) => x.id === payrollId);
   if (!p) return null;
   const lines = rows.map((tr, idx) => {
@@ -4210,6 +4279,7 @@ function payrollRowDomIndex(tr) {
 }
 
 function removePayrollLineAt(idx, rowEl) {
+  if (removePayrollLineAt._busy) return;
   const p = ensureOpenPayrollDraft();
   if (!p) return;
   let i = Number(idx);
@@ -4226,10 +4296,18 @@ function removePayrollLineAt(idx, rowEl) {
     (p.lines && p.lines[i]) ||
     { fullName: `fila ${i + 1}` };
   const name = (removedLine.fullName || "").trim() || `fila ${i + 1}`;
-  if (!confirm(`¿Quitar "${name}" de esta nómina?`)) return;
+  removePayrollLineAt._busy = true;
+  let ok = false;
+  try {
+    ok = confirm(`¿Quitar "${name}" de esta nómina?`);
+  } finally {
+    removePayrollLineAt._busy = false;
+  }
+  if (!ok) return;
   renderNominaTab._forceDetailRebuild = true;
   markPayrollEdited();
   if (payrollIsOffice(p)) payrollRegisterOfficeLineRemoval(p, removedLine);
+  if (payrollIsMonorriel(p)) payrollRegisterMonorrielLineRemoval(p, removedLine);
   if (domLines) {
     domLines.splice(i, 1);
     p.lines = domLines.map((l) =>
@@ -5842,7 +5920,8 @@ function bindPayrollLiveTotals() {
     if (!btn) return;
     ev.preventDefault();
     ev.stopPropagation();
-    removePayrollLineAt(btn.getAttribute("data-idx"), btn.closest("tr[data-line-idx]"));
+    ev.stopImmediatePropagation();
+    removePayrollLineAt(btn.getAttribute("data-idx"), btn.closest("tbody tr[data-line-idx]"));
   });
 }
 
@@ -5905,7 +5984,11 @@ function renderNominaTab() {
   const halfSel = document.getElementById("contabPayrollHalf");
   const groupSel = document.getElementById("contabPayrollGroup");
   const group = getSelectedPayrollGroup();
-  if (group === "monorriel" && !renderNominaTab._feedingDays) {
+  if (
+    group === "monorriel" &&
+    !renderNominaTab._feedingDays &&
+    !(typeof isPayrollBeingEdited === "function" && isPayrollBeingEdited())
+  ) {
     renderNominaTab._feedingDays = true;
     try {
       feedMonorrielPayrollDaysFromReports({
@@ -6569,7 +6652,7 @@ function renderNominaTab() {
         p.group === "reaction"
           ? " La primera columna es B/E: B = Banco, E = Efectivo. Se queda guardada. Los días vienen del reporte de Ramón. Cuando esté lista, pulsa Repartir Banco y Efectivo."
           : p.group === "monorriel"
-            ? " Enviar a nómina trae puesto, días, volao de la marca 2 y horas extras. Los préstamos no se tocan. Todos cobran en efectivo."
+            ? " Enviar a nómina trae puesto, días, volao de la marca 2 y horas extras. Los préstamos no se tocan. Todos cobran en efectivo. Para quitar alguien de esta nómina usa el botón − al final de su fila (no vuelve con Enviar a nómina)."
             : ""
       } Feriado ${p.showFeriado ? "ON" : "OFF"}. Impresión centrada (${paperLabel}) sin cédula ni RD$.`;
   detail.innerHTML = `

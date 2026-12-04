@@ -1520,7 +1520,12 @@ function bindMonorrielQuincenaUi(report) {
       ev.stopPropagation();
       const current = monoQActive();
       const sheet = current && current.sheets[monoQSheet];
-      const emp = sheet && monoQFindEmployee(sheet, btn);
+      const rid = btn.getAttribute("data-row-id");
+      let emp =
+        rid && sheet
+          ? (sheet.employees || []).find((e) => e && String(e.rowId || "") === rid)
+          : null;
+      if (!emp) emp = sheet && monoQFindEmployee(sheet, btn);
       if (!emp) return;
       const idx = (sheet.employees || []).indexOf(emp);
       if (idx < 0) return;
@@ -1643,6 +1648,12 @@ function llenarMonorrielNominaDesdeReporte(payroll) {
   employees.forEach((emp) => {
     const fullName = String(emp.fullName || "").trim();
     if (!fullName) return;
+    if (
+      typeof payrollIsMonorrielLineExcluded === "function" &&
+      payrollIsMonorrielLineExcluded(p, { fullName, employeeId: emp.employeeId })
+    ) {
+      return;
+    }
     const count = monoQCount(emp.marks, report.dayNums);
     const hoursFromMarks = count.extraHoursFromMarks || 0;
     const hours = monoQHoras(emp.horasExtras) + hoursFromMarks;
