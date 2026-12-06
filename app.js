@@ -59,8 +59,8 @@ function canSyncMonorrielQuincenaData() {
 }
 const MAX_GUARDS = 20;
 /** Build de esta App (subir en cada deploy). Candado anti-versión-vieja. */
-const APP_BUILD = 275;
-const APP_VERSION_LABEL = "v275";
+const APP_BUILD = 276;
+const APP_VERSION_LABEL = "v276";
 /** Por debajo de esto sí se bloquea; 240+ entra (nómina no se paraliza por caché). */
 const APP_ENTRY_MIN_BUILD = 240;
 const VERSION_GATE_OVERRIDE_KEY = "rfs-version-gate-override";
@@ -14653,7 +14653,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (window.caches) {
       caches.keys().then((keys) => {
         keys
-          .filter((k) => k.startsWith("rfs-ops-") && k !== "rfs-ops-v275")
+          .filter((k) => k.startsWith("rfs-ops-") && k !== "rfs-ops-v276")
           .forEach((k) => caches.delete(k));
       }).catch(() => {});
     }

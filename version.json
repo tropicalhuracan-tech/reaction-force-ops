@@ -1,7 +1,7 @@
 {
-  "build": 275,
-  "label": "v275",
-  "publishedAt": "2025-12-03T21:05:00.000Z",
+  "build": 276,
+  "label": "v276",
+  "publishedAt": "2025-12-06T18:40:00.000Z",
   "minBuild": 270,
-  "note": "v275: Monorriel nómina — borrar fila correcta, no repone empleado quitado"
+  "note": "v276: nómina deja de borrar datos al refrescar; guardar estable"
 }

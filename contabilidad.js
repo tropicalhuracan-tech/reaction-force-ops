@@ -3671,6 +3671,7 @@ function saveOpenPayrollEdits() {
     toast("No hay nómina abierta.");
     return;
   }
+  markPayrollEdited();
   const lines = readPayrollLinesFromDom(p.id);
   if (!lines) return;
   // Respaldo del estado anterior antes de sobrescribir
@@ -3684,7 +3685,9 @@ function saveOpenPayrollEdits() {
   p.lines = lines.map((l) => computePayrollLineTotalsForPayroll(p, l));
   p.updatedAt = new Date().toISOString();
   saveContabilidadData(true);
+  renderNominaTab._forceDetailRebuild = true;
   renderNominaTab();
+  lastPayrollEditAt = 0;
   toast(
     isPayrollLocalOnlyMode()
       ? "Guardado en esta PC (modo local). Al terminar: «Subir nóminas a la nube»."
@@ -5444,19 +5447,26 @@ function isOpenPayrollTableVisible() {
   return !!root.querySelector("tr[data-line-idx]");
 }
 
-/** True si hay teclado/foco en la tabla de nómina (la nube no debe pisar la UI). */
+function hasRecentPayrollEdit(maxMs = 20 * 60 * 1000) {
+  return !!lastPayrollEditAt && Date.now() - lastPayrollEditAt < maxMs;
+}
+
+/** Hay borrador en pantalla que no debe pisarse con datos de memoria/nube. */
 function isPayrollBeingEdited() {
   if (isPayrollPrintLocked()) return true;
-  const active = document.querySelector(".view.active");
-  if (!active || (active.id !== "nominaView" && active.id !== "contabilidadView")) return false;
-  if (!selectedPayrollId) return false;
+  if (!isOpenPayrollTableVisible()) return false;
   const root = document.getElementById("contabPayrollDetail");
-  if (!root || root.hidden) return false;
-  if (document.activeElement && root.contains(document.activeElement)) return true;
-  if (Date.now() - lastPayrollEditAt < 45 * 60 * 1000) return true;
-  // Imprimir / PDF: ventana emergente quita el foco pero la tabla sigue abierta
-  if (root.querySelector("tr[data-line-idx]")) return true;
+  if (document.activeElement && root && root.contains(document.activeElement)) return true;
+  if (hasRecentPayrollEdit(20 * 60 * 1000)) return true;
   return false;
+}
+
+/** Solo leer DOM → memoria cuando el usuario estuvo tecleando (evita borrar tras Enviar/sync). */
+function shouldFlushPayrollDomToMemory() {
+  if (!isOpenPayrollTableVisible()) return false;
+  const root = document.getElementById("contabPayrollDetail");
+  if (document.activeElement && root && root.contains(document.activeElement)) return true;
+  return hasRecentPayrollEdit(4 * 60 * 1000);
 }
 
 /** No recalcular filas en cada render (eso borraba tecleo en Oficina). */
@@ -5489,7 +5499,9 @@ function backupOpenPayrollIfWorking() {
   const p = (contabilidadData.payrolls || []).find((x) => x && x.id === selectedPayrollId);
   if (!p) return;
   try {
-    flushOpenPayrollDraft(false);
+    if (typeof shouldFlushPayrollDomToMemory !== "function" || shouldFlushPayrollDomToMemory()) {
+      flushOpenPayrollDraft(false);
+    }
   } catch (_) {}
   const fresh = (contabilidadData.payrolls || []).find((x) => x && x.id === p.id) || p;
   const entry = snapshotPayrollBackup(fresh, "auto_2m");
@@ -6281,7 +6293,9 @@ function renderNominaTab() {
     hasDomRows &&
     domPayrollId &&
     domPayrollId === String(selectedPayrollId) &&
-    typeof flushOpenPayrollDraft === "function"
+    typeof flushOpenPayrollDraft === "function" &&
+    typeof shouldFlushPayrollDomToMemory === "function" &&
+    shouldFlushPayrollDomToMemory()
   ) {
     try {
       flushOpenPayrollDraft(false);
@@ -6646,7 +6660,7 @@ function renderNominaTab() {
         payrollUsesLvaParams(p)
           ? ` Comida editable + Seguro de vida RD$ ${LVA_PAYROLL_SVDA}.`
           : ""
-      } Usa «Cargar préstamos» para la cuota del pago ${escapeHtml((p.payDate || "").slice(8, 10) || "5/20")} (${loanAutoN} con cuota).${
+      } <strong>Después de teclear use «Guardar cambios»</strong> (arriba). «Cargar préstamos» = cuota del pago ${escapeHtml((p.payDate || "").slice(8, 10) || "5/20")} (${loanAutoN} con cuota).${
         manualN ? ` ${manualN} fila(s) manual(es) sin fórmulas.` : " «＋ Manual» = trato especial sin fórmulas."
       }${
         p.group === "reaction"

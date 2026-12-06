@@ -1744,7 +1744,10 @@ function llenarMonorrielNominaDesdeReporte(payroll) {
   p.rosterFromMonorriel = true;
   p.updatedAt = new Date().toISOString();
   if (typeof saveContabilidadData === "function") saveContabilidadData(true);
-  if (typeof renderNominaTab === "function") renderNominaTab();
+  if (typeof renderNominaTab === "function") {
+    renderNominaTab._forceDetailRebuild = true;
+    renderNominaTab();
+  }
   if (typeof toast === "function") {
     toast(`${sheetMeta.label}: quedaron ${nextLines.length} del reporte. Los nombres viejos se quitaron.`);
   }
