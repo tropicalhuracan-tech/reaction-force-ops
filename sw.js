@@ -1,4 +1,4 @@
-const CACHE = "rfs-ops-v276";
+const CACHE = "rfs-ops-v277";
 /** Estos archivos NUNCA se sirven desde caché vieja (solo red). */
 const NETWORK_ONLY = new Set([
   "",
@@ -16,7 +16,7 @@ const ASSETS = [
   "styles.css",
   "styles.css?v=227",
   "app.js",
-  "app.js?v=276",
+  "app.js?v=277",
   "hr.js",
   "hr.js?v=144",
   "depuracion.js",
@@ -24,17 +24,17 @@ const ASSETS = [
   "suplidores.js",
   "suplidores.js?v=175",
   "contabilidad.js",
-  "contabilidad.js?v=276",
+  "contabilidad.js?v=277",
   "report-excel-import.js",
   "report-excel-import.js?v=261",
   "report-snapshot-bridge.js",
   "report-snapshot-bridge.js?v=261",
   "monorriel-report.js",
-  "monorriel-report.js?v=276",
+  "monorriel-report.js?v=277",
   "report-cells.js",
   "report-cells.js?v=237",
   "vargas.js",
-  "vargas.js?v=276",
+  "vargas.js?v=277",
   "vargas-seed-data.js",
   "vargas-seed-data.js?v=176",
   "quotes.js",

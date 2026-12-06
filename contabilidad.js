@@ -1,5 +1,7 @@
 /* ==== MÓDULO CONTABILIDAD (DGII / NÓMINA OFICINA) ==== */
 const CONTABILIDAD_KEY = "rfs-ops-contabilidad";
+/** Copia local si la nube o un refresh vacían nóminas por error. */
+const CONTABILIDAD_SAFETY_KEY = "rfs-ops-contabilidad-safety";
 const ITBIS_RATE = 0.18;
 /** Monto feriado quincena (nov 01–15 etc.) en Reaction / Banco / Efectivo. */
 const PAYROLL_FERIADO_DEFAULT = 800;
@@ -76,6 +78,74 @@ function normalizePayrollBackupDeletedIds(list) {
 function payrollNamedLineCount(p) {
   if (!p || !Array.isArray(p.lines)) return 0;
   return p.lines.filter((l) => String(l && l.fullName || "").trim()).length;
+}
+
+function payrollTotalNamedLines(payrolls) {
+  return (payrolls || []).reduce((n, p) => n + payrollNamedLineCount(p), 0);
+}
+
+function persistContabilidadSafetyNet(data) {
+  try {
+    const norm = normalizeContabilidadData(data || contabilidadData);
+    const named = payrollTotalNamedLines(norm.payrolls);
+    if (named < 4) return;
+    let prevNamed = 0;
+    try {
+      const raw = localStorage.getItem(CONTABILIDAD_SAFETY_KEY);
+      if (raw) prevNamed = payrollTotalNamedLines(normalizeContabilidadData(JSON.parse(raw)).payrolls);
+    } catch (_) {}
+    if (prevNamed > named + 8) return;
+    localStorage.setItem(CONTABILIDAD_SAFETY_KEY, JSON.stringify(norm));
+  } catch (_) {}
+}
+
+/** Recupera nóminas si la copia principal quedó vacía o muy incompleta. */
+function restoreContabilidadFromSafetyNet(opts = {}) {
+  try {
+    const quiet = opts.quiet !== false;
+    const cur = normalizeContabilidadData(contabilidadData);
+    const curNamed = payrollTotalNamedLines(cur.payrolls);
+    const raw = localStorage.getItem(CONTABILIDAD_SAFETY_KEY);
+    if (!raw) return false;
+    const safe = normalizeContabilidadData(JSON.parse(raw));
+    const safeNamed = payrollTotalNamedLines(safe.payrolls);
+    if (safeNamed < 4) return false;
+    if (curNamed >= safeNamed - 2) return false;
+    if (curNamed >= 4 && curNamed >= safeNamed * 0.85) return false;
+    contabilidadData = {
+      ...cur,
+      payrolls: mergePayrollsKeepMoreNamed(cur.payrolls, safe.payrolls),
+    };
+    contabilidadData = normalizeContabilidadData(contabilidadData);
+    if (!quiet && typeof toast === "function") {
+      toast(
+        `Nóminas recuperadas desde copia local (${payrollTotalNamedLines(contabilidadData.payrolls)} filas con nombre).`
+      );
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function mergePayrollsKeepMoreNamed(localList, donorList) {
+  const map = new Map();
+  (localList || []).forEach((p) => {
+    if (p && p.id) map.set(p.id, p);
+  });
+  (donorList || []).forEach((p) => {
+    if (!p || !p.id) return;
+    const prev = map.get(p.id);
+    if (!prev) {
+      map.set(p.id, p);
+      return;
+    }
+    const a = payrollNamedLineCount(prev);
+    const b = payrollNamedLineCount(p);
+    if (b > a) map.set(p.id, p);
+    else if (b === a && String(p.updatedAt || "") > String(prev.updatedAt || "")) map.set(p.id, p);
+  });
+  return [...map.values()].sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)));
 }
 
 function payrollBackupNamedCount(b) {
@@ -1260,7 +1330,7 @@ async function uploadPayrollLocalToCloud() {
     return;
   }
   try {
-    if (typeof flushOpenPayrollDraft === "function") flushOpenPayrollDraft(false);
+    if (typeof flushOpenPayrollDraft === "function") flushOpenPayrollDraft(false, { force: true });
     const p = typeof ensureOpenPayrollDraft === "function" ? ensureOpenPayrollDraft() : null;
     if (p && typeof snapshotPayrollBackup === "function") snapshotPayrollBackup(p, "save");
     saveContabilidadData(false);
@@ -1284,6 +1354,10 @@ async function uploadPayrollLocalToCloud() {
 function saveContabilidadData(push = true) {
   contabilidadData = normalizeContabilidadData(contabilidadData);
   localStorage.setItem(CONTABILIDAD_KEY, JSON.stringify(contabilidadData));
+  persistContabilidadSafetyNet(contabilidadData);
+  if (push && payrollTotalNamedLines(contabilidadData.payrolls) > 0 && typeof markSensitiveReportEdit === "function") {
+    markSensitiveReportEdit();
+  }
   if (push && typeof shouldBlockCloudSaveForPayrollLocal === "function" && shouldBlockCloudSaveForPayrollLocal()) {
     push = false;
   }
@@ -1321,10 +1395,15 @@ function applyRemoteContabilidadData(remote) {
       ? payrollNamedLineCount(pinnedPayrollSnapshot)
       : 0;
   const sessionOpen = typeof isOpenPayrollTableVisible === "function" && isOpenPayrollTableVisible();
-  // No leer DOM vacío al fusionar si la tabla está abierta (p. ej. tras imprimir)
-  if (!sessionOpen) {
+  // Solo volcar DOM si el usuario estaba tecleando (no al volver horas después con la pestaña abierta).
+  if (
+    sessionOpen &&
+    typeof flushOpenPayrollDraft === "function" &&
+    typeof shouldFlushPayrollDomToMemory === "function" &&
+    shouldFlushPayrollDomToMemory()
+  ) {
     try {
-      if (typeof flushOpenPayrollDraft === "function") flushOpenPayrollDraft(false);
+      flushOpenPayrollDraft(false);
     } catch (_) {}
   }
 
@@ -1430,8 +1509,15 @@ function applyRemoteContabilidadData(remote) {
       }
       let winner = String(row.updatedAt) > String(prev.updatedAt) ? row : prev;
       let other = winner === row ? prev : row;
-      const wN = payrollNamedLineCount(winner);
-      const oN = payrollNamedLineCount(other);
+      let wN = payrollNamedLineCount(winner);
+      let oN = payrollNamedLineCount(other);
+      if (wN === 0 && oN > 0) {
+        const swap = winner;
+        winner = other;
+        other = swap;
+        wN = oN;
+        oN = 0;
+      }
       const winnerNewer = String(winner.updatedAt || "") >= String(other.updatedAt || "");
       const intentionalShrink =
         winnerNewer &&
@@ -1515,6 +1601,22 @@ function applyRemoteContabilidadData(remote) {
   try {
     recoverLavegaOctPayrollIfEmpty();
   } catch (_) {}
+  const localPayrollNamedBefore = payrollTotalNamedLines(local.payrolls);
+  const mergedPayrollNamedBeforePin = payrollTotalNamedLines(contabilidadData.payrolls);
+  if (
+    localPayrollNamedBefore >= 6 &&
+    mergedPayrollNamedBeforePin < localPayrollNamedBefore - 4 &&
+    mergedPayrollNamedBeforePin < localPayrollNamedBefore * 0.65
+  ) {
+    contabilidadData.payrolls = mergePayrollsPreferFilled(contabilidadData.payrolls, local.payrolls);
+    contabilidadData.payrollBackups = mergeBackupsPreferFilled(
+      contabilidadData.payrollBackups || [],
+      local.payrollBackups || [],
+      deletedIds
+    );
+    contabilidadData = normalizeContabilidadData(contabilidadData);
+  }
+
   if (pinnedPayrollSnapshot && pinId && (sessionOpen || pinnedNamed > 0)) {
     const mergedPay = (contabilidadData.payrolls || []).find((x) => x && x.id === pinId);
     const mergedNamed = mergedPay && typeof payrollNamedLineCount === "function" ? payrollNamedLineCount(mergedPay) : 0;
@@ -5521,9 +5623,17 @@ function startPayrollWorkBackup() {
 }
 startPayrollWorkBackup();
 
-/** Copia DOM → memoria local (sin subir a la nube). */
-function flushOpenPayrollDraft(push = false) {
+/** Copia DOM → memoria local (sin subir a la nube). opts.force=true solo al guardar a propósito. */
+function flushOpenPayrollDraft(push = false, opts) {
   try {
+    const force = opts && opts.force;
+    if (
+      !force &&
+      typeof shouldFlushPayrollDomToMemory === "function" &&
+      !shouldFlushPayrollDomToMemory()
+    ) {
+      return false;
+    }
     const p = typeof ensureOpenPayrollDraft === "function" ? ensureOpenPayrollDraft() : null;
     if (!p) return false;
     const lines = typeof readPayrollLinesFromDom === "function" ? readPayrollLinesFromDom(p.id) : null;

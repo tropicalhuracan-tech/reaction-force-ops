@@ -59,8 +59,8 @@ function canSyncMonorrielQuincenaData() {
 }
 const MAX_GUARDS = 20;
 /** Build de esta App (subir en cada deploy). Candado anti-versión-vieja. */
-const APP_BUILD = 276;
-const APP_VERSION_LABEL = "v276";
+const APP_BUILD = 277;
+const APP_VERSION_LABEL = "v277";
 /** Por debajo de esto sí se bloquea; 240+ entra (nómina no se paraliza por caché). */
 const APP_ENTRY_MIN_BUILD = 240;
 const VERSION_GATE_OVERRIDE_KEY = "rfs-version-gate-override";
@@ -2347,7 +2347,7 @@ let liveSyncTimer = null;
 const CLOUD_SAVE_DEBOUNCE_MS = 1200;
 const LIVE_SYNC_INTERVAL_MS = 12000;
 const LIVE_PULL_MIN_GAP_MS = 8000;
-const LOCAL_EDIT_GRACE_MS = 90000;
+const LOCAL_EDIT_GRACE_MS = 3 * 60 * 1000;
 
 function setCloudStatus(text) {
   const el = document.getElementById("cloudStatus");
@@ -3152,6 +3152,9 @@ async function syncFromCloud() {
     if (typeof applyRemoteContabilidadData === "function") {
       if (remote.contabilidad && typeof remote.contabilidad === "object") {
         applyRemoteContabilidadData(remote.contabilidad);
+        if (typeof restoreContabilidadFromSafetyNet === "function") {
+          restoreContabilidadFromSafetyNet({ quiet: true });
+        }
       } else if (typeof emptyContabilidadData === "function" && typeof contabilidadData !== "undefined") {
         if (!(contabilidadData.expenses && contabilidadData.expenses.length) &&
             !(contabilidadData.officeEmployees && contabilidadData.officeEmployees.length)) {
@@ -14567,6 +14570,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   if (typeof normalizeContabilidadData === "function" && typeof emptyContabilidadData === "function") {
     contabilidadData = normalizeContabilidadData(loadJsonObject(CONTABILIDAD_KEY, emptyContabilidadData()));
+    if (typeof restoreContabilidadFromSafetyNet === "function") {
+      if (restoreContabilidadFromSafetyNet({ quiet: true })) {
+        localStorage.setItem(CONTABILIDAD_KEY, JSON.stringify(contabilidadData));
+      }
+    }
   }
   if (typeof normalizeSuplidoresData === "function" && typeof emptySuplidoresData === "function") {
     suplidoresData = normalizeSuplidoresData(loadJsonObject(SUPLIDORES_KEY, emptySuplidoresData()));
@@ -14653,7 +14661,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (window.caches) {
       caches.keys().then((keys) => {
         keys
-          .filter((k) => k.startsWith("rfs-ops-") && k !== "rfs-ops-v276")
+          .filter((k) => k.startsWith("rfs-ops-") && k !== "rfs-ops-v277")
           .forEach((k) => caches.delete(k));
       }).catch(() => {});
     }

@@ -1,7 +1,7 @@
 {
-  "build": 276,
-  "label": "v276",
-  "publishedAt": "2025-12-06T18:40:00.000Z",
+  "build": 277,
+  "label": "v277",
+  "publishedAt": "2025-12-06T21:15:00.000Z",
   "minBuild": 270,
-  "note": "v276: nómina deja de borrar datos al refrescar; guardar estable"
+  "note": "v277: datos persisten al volver; copia seguridad nómina; nube no vacía local"
 }
